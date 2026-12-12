@@ -24,3 +24,14 @@ Thumbs.db
 
 # Data transaksi (jangan masuk GitHub)
 my_report_fix/
+data/
+
+# Profil format buatan pengguna (lokal) dan rahasia Streamlit
+profil.json
+.streamlit/secrets.toml
+
+# Virtual environment milik Fahmi (ada di folder induk; jaga-jaga bila ikut tersalin)
+venv_qris/
+
+# Cache alat uji
+.pytest_cache/
