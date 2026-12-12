@@ -1,5 +1,6 @@
 """Uji logika.py. Jalankan dari folder qris_showcase:   python -m pytest"""
 import io
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -332,6 +333,38 @@ def test_profil_json_tidak_menyalin_bagian_asing():
            '"format_waktu": "%Y", "rahasia": "jangan"}}')
     hasil = lg.profil_dari_json(isi)["A"]
     assert "rahasia" not in hasil and "x" not in hasil["kolom"]
+
+
+def test_profil_json_terlalu_bersarang_ditolak():
+    with pytest.raises(ValueError):
+        lg.profil_dari_json("[" * 50_000 + "]" * 50_000)
+
+
+# ------------------------------------------------------------------- keamanan
+def test_sel_sangat_panjang_tidak_membuat_pencarian_header_macet():
+    baris = [["1" * 100_000 + "x", "a"]]
+    mulai = time.perf_counter()
+    lg.skor_baris_header(baris, 0)
+    assert time.perf_counter() - mulai < 2       # tanpa pemotongan sel: lebih dari 1 menit
+
+
+def test_teks_berawalan_sama_dengan_tidak_jadi_rumus_di_excel():
+    from openpyxl import load_workbook
+
+    data = lg.terapkan_profil(tabel_kecil(["=1+1"], status=["=2+2"]), PROFIL_KECIL)
+    buku = load_workbook(io.BytesIO(lg.buat_excel_hasil(data)))
+    sel = [c for lembar in buku.worksheets for baris in lembar.iter_rows() for c in baris]
+    assert not [c for c in sel if c.data_type == "f"]
+    assert {"=1+1", "=2+2"} <= {c.value for c in sel}      # isinya tetap utuh
+
+
+def test_karakter_tersembunyi_tidak_menggagalkan_excel():
+    from openpyxl import load_workbook
+
+    data = lg.terapkan_profil(tabel_kecil(["A\x011"], status=["O\x02K"]), PROFIL_KECIL)
+    buku = load_workbook(io.BytesIO(lg.buat_excel_hasil(data)))
+    assert [c.value for c in buku["Transaksi"][2]][3:5] == ["OK", "A1"]
+    assert buku["Status"]["A2"].value == "OK"
 
 
 def test_profil_json_terlalu_besar_ditolak():

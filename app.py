@@ -68,7 +68,8 @@ def tabel_mentah(baris, idx_header):
     return tabel
 
 
-@st.cache_data(max_entries=20, show_spinner=False)
+# Cache dibagi semua pengunjung: dibuat kecil dan berumur 10 menit supaya file tidak lama tersimpan.
+@st.cache_data(max_entries=5, ttl=600, show_spinner=False)
 def baca(isi, nama_file, semua_profil, header_manual=None):
     """Pembungkus lg.baca_laporan dengan cache: file yang sama tidak diurai ulang tiap klik."""
     return lg.baca_laporan(isi, nama_file, semua_profil, header_manual=header_manual)

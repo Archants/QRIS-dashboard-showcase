@@ -20,11 +20,13 @@ from datetime import date, datetime
 from typing import Iterable
 
 import pandas as pd
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 # ======================================================================
 # PENGATURAN (silakan ubah)
 # ======================================================================
 MAKS_BARIS_HEADER = 20            # header dicari di sekian baris teratas
+_MAKS_CEK_SEL = 60                # hanya sekian karakter awal sel yang diperiksa pola angka/tanggal
 KANDIDAT_PEMISAH = [",", ";", "\t", "|"]
 KATA_STATUS_SUKSES = ["sukses", "berhasil", "success", "paid", "selesai", "settlement"]
 
@@ -202,7 +204,9 @@ def skor_baris_header(baris: list[list[str]], i: int) -> float:
         return 0.0
     skor = float(n)
     skor += 3 * sum(1 for s in sel if _kata(s) & KATA_HEADER)
-    skor -= 3 * sum(1 for s in sel if _RE_ANGKA.match(s) or _RE_TANGGAL.search(s))
+    # Sel dipotong dulu: pada sel sangat panjang, _RE_ANGKA bisa berjalan bermenit-menit (ReDoS).
+    awal = [s[:_MAKS_CEK_SEL] for s in sel]
+    skor -= 3 * sum(1 for s in awal if _RE_ANGKA.match(s) or _RE_TANGGAL.search(s))
     skor -= 2 * sum(1 for s in sel if len(s) > 40)
     if len({s.lower() for s in sel}) < n:
         skor -= 3
@@ -538,6 +542,10 @@ def buat_excel_hasil(data: pd.DataFrame) -> bytes:
     alasan = alasan_tidak_dihitung(data).values
     transaksi["dihitung?"] = ["ya" if a == "" else "tidak" for a in alasan]
     transaksi["alasan tidak dihitung"] = alasan
+    status = ringkas_status(data)
+    # Karakter kontrol tersembunyi ditolak Excel (IllegalCharacterError), jadi dibuang dari teks asal file.
+    for tabel, kolom in ((transaksi, "status"), (transaksi, "id"), (status, "status")):
+        tabel[kolom] = tabel[kolom].str.replace(ILLEGAL_CHARACTERS_RE, "", regex=True)
 
     if ringkas is None:
         ringkasan = pd.DataFrame({"keterangan": ["Belum ada transaksi sukses yang terbaca."]})
@@ -558,9 +566,12 @@ def buat_excel_hasil(data: pd.DataFrame) -> bytes:
         ringkasan.to_excel(penulis, sheet_name="Ringkasan", index=False)
         harian.to_excel(penulis, sheet_name="Omzet per hari", index=False)
         transaksi.to_excel(penulis, sheet_name="Transaksi", index=False)
-        ringkas_status(data).to_excel(penulis, sheet_name="Status", index=False)
+        status.to_excel(penulis, sheet_name="Status", index=False)
         for lembar in penulis.book.worksheets:          # lebar kolom secukupnya
             for kolom in lembar.columns:
+                for c in kolom:
+                    if c.data_type == "f":       # teks berawalan "=" dari file jangan jadi rumus
+                        c.data_type = "s"
                 panjang = max(len(str(c.value)) if c.value is not None else 0 for c in kolom)
                 lembar.column_dimensions[kolom[0].column_letter].width = min(max(panjang + 2, 10), 45)
     return hasil.getvalue()
@@ -601,7 +612,7 @@ def profil_dari_json(teks: str | bytes, nama_terlarang: Iterable[str] = ()) -> d
         raise ValueError("File profil terlalu besar.")
     try:
         mentah = json.loads(teks)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):   # RecursionError: terlalu bersarang
         raise ValueError("Isi file bukan JSON yang valid.") from None
     if not isinstance(mentah, dict) or not mentah:
         raise ValueError("Isi profil harus berupa daftar profil (objek JSON) yang tidak kosong.")

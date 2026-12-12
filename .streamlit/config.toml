@@ -8,6 +8,9 @@ gatherUsageStats = false
 [client]
 # Sembunyikan menu pengembang dari pengunjung.
 toolbarMode = "viewer"
+# Jangan tampilkan rincian error (traceback, path file) ke pengunjung.
+# Saat mencari bug di komputer sendiri, ubah sementara ke "full".
+showErrorDetails = "none"
 
 [theme]
 base = "light"
