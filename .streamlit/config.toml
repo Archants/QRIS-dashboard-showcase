@@ -4,3 +4,11 @@ maxUploadSize = 5
 
 [browser]
 gatherUsageStats = false
+
+[client]
+# Sembunyikan menu pengembang dari pengunjung.
+toolbarMode = "viewer"
+
+[theme]
+base = "light"
+primaryColor = "#257de0"      # sama dengan warna grafik

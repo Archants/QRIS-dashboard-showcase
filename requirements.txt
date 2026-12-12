@@ -1,3 +1,5 @@
-streamlit>=1.40
-pandas>=2.2
-openpyxl>=3.1
+# Versi dikunci ke yang sudah diuji (Python 3.13). Naikkan dengan sengaja, lalu jalankan uji.
+streamlit==1.68.0
+pandas==3.1.2
+openpyxl==3.1.5
+matplotlib==3.11.2

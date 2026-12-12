@@ -47,8 +47,26 @@ PILIHAN_FORMAT_WAKTU = {          # tulisan di layar : kode format Python
     "2026-12-05 14:11  (tanpa detik)": "%Y-%m-%d %H:%M",
     "2026-12-05  (tanpa jam)": "%Y-%m-%d",
     "12/05/2026 14:11:56  (bulan/hari/tahun)": "%m/%d/%Y %H:%M:%S",
+    "05 Des 2026 14:11:56  (nama bulan singkat)": "%d %b %Y %H:%M:%S",
+    "05 Desember 2026 14:11  (nama bulan lengkap)": "%d %B %Y %H:%M",
+    "05 Desember 2026  (nama bulan lengkap, tanpa jam)": "%d %B %Y",
     "Ketik sendiri": "",
 }
+
+# Nama bulan bahasa Indonesia -> nomor bulan. Pandas hanya mengenal nama bulan
+# bahasa Inggris (%b / %B), jadi nama Indonesia diganti dulu sebelum dibaca.
+BULAN_INDONESIA = {
+    "januari": 1, "februari": 2, "pebruari": 2, "maret": 3, "april": 4, "mei": 5,
+    "juni": 6, "juli": 7, "agustus": 8, "september": 9, "oktober": 10,
+    "november": 11, "nopember": 11, "desember": 12,
+    "jan": 1, "feb": 2, "peb": 2, "mar": 3, "apr": 4, "jun": 6, "jul": 7,
+    "agu": 8, "agt": 8, "ags": 8, "agust": 8, "sep": 9, "sept": 9, "okt": 10,
+    "nov": 11, "nop": 11, "des": 12,
+}
+_BULAN_INGGRIS = ["January", "February", "March", "April", "May", "June", "July",
+                  "August", "September", "October", "November", "December"]
+_RE_BULAN_INDONESIA = re.compile(
+    r"\b(" + "|".join(sorted(BULAN_INDONESIA, key=len, reverse=True)) + r")\b", re.IGNORECASE)
 PILIHAN_FORMAT_ANGKA = {          # tulisan di layar : (pemisah ribuan, pemisah desimal)
     "43.500,00  (titik ribuan, koma desimal)": (".", ","),
     "43,500.00  (koma ribuan, titik desimal)": (",", "."),
@@ -146,9 +164,9 @@ def baca_baris(isi: bytes, nama_file: str, pemisah: str | None = None
     Memakai modul csv, bukan pandas, karena judul dan keterangan di atas tabel
     membuat lebar baris tidak rata dan pandas bisa gagal membacanya.
     Baris kosong dipertahankan ([]), jadi nomor baris sama dengan di file.
-    Untuk Excel, pemisah tidak berlaku (None).
+    Untuk Excel (.xlsx), pemisah tidak berlaku (None).
     """
-    if nama_file.lower().endswith((".xlsx", ".xlsm")):
+    if nama_file.lower().endswith(".xlsx"):
         return _baca_baris_excel(isi), None
     teks = decode_teks(isi)
     pemisah = pemisah or tebak_pemisah(teks)
@@ -159,7 +177,8 @@ def baca_baris(isi: bytes, nama_file: str, pemisah: str | None = None
 # ======================================================================
 # 2. CARI BARIS HEADER (otomatis, dengan skor)
 # ======================================================================
-_RE_ANGKA = re.compile(r"^(rp\.?)?\s*[-+]?[\d.,\s]*\d[\d.,\s]*$", re.IGNORECASE)
+_RE_MATA_UANG = re.compile(r"(rp|idr)\.?", re.IGNORECASE)   # awalan mata uang yang dibuang
+_RE_ANGKA = re.compile(r"^(rp\.?|idr)?\s*[-+]?[\d.,\s]*\d[\d.,\s]*$", re.IGNORECASE)
 _RE_TANGGAL = re.compile(r"\d{1,4}[/\-.]\d{1,2}[/\-.]\d{1,4}|\d{1,2}:\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}")
 
 
@@ -308,6 +327,25 @@ def baca_laporan(isi: bytes, nama_file: str, semua_profil: dict[str, dict],
 # ======================================================================
 # 4. TEBAKAN FORMAT (hanya pilihan awal; pengguna tetap bisa mengubah)
 # ======================================================================
+def bulan_ke_inggris(seri: pd.Series, format_waktu: str) -> pd.Series:
+    """Ganti nama bulan Indonesia ('Des', 'Agustus') dengan nama Inggris bila format
+    memakai nama bulan (%b atau %B). Format lain tidak diubah."""
+    if "%b" not in format_waktu and "%B" not in format_waktu:
+        return seri
+    penuh = "%B" in format_waktu
+
+    def ganti(m: re.Match) -> str:
+        nama = _BULAN_INGGRIS[BULAN_INDONESIA[m.group(1).lower()] - 1]
+        return nama if penuh else nama[:3]
+
+    return seri.str.replace(_RE_BULAN_INDONESIA, ganti, regex=True)
+
+
+def baca_waktu(seri: pd.Series, format_waktu: str) -> pd.Series:
+    """Teks tanggal jadi datetime. Yang gagal dibaca menjadi NaT."""
+    return pd.to_datetime(bulan_ke_inggris(seri, format_waktu), format=format_waktu, errors="coerce")
+
+
 def tebak_format_waktu(contoh: Iterable[str]) -> str:
     """Nama pilihan di PILIHAN_FORMAT_WAKTU yang paling banyak berhasil membaca contoh."""
     contoh = [str(c).strip() for c in contoh if str(c).strip()][:50]
@@ -315,7 +353,7 @@ def tebak_format_waktu(contoh: Iterable[str]) -> str:
     for nama, kode in PILIHAN_FORMAT_WAKTU.items():
         if not kode or not contoh:
             continue
-        berhasil = int(pd.to_datetime(pd.Series(contoh), format=kode, errors="coerce").notna().sum())
+        berhasil = int(baca_waktu(pd.Series(contoh, dtype=str), kode).notna().sum())
         if berhasil > skor:                # seri: yang lebih atas (hari/bulan) menang
             terbaik, skor = nama, berhasil
     return terbaik
@@ -330,7 +368,7 @@ def tebak_format_angka(contoh: Iterable[str]) -> tuple[str, str]:
     """
     suara: Counter = Counter()
     for s in contoh:
-        s = re.sub(r"\s+", "", re.sub(r"(?i)rp\.?", "", str(s)))
+        s = re.sub(r"\s+", "", _RE_MATA_UANG.sub("", str(s)))
         if not re.search(r"\d", s):
             continue
         titik, koma = s.rfind("."), s.rfind(",")
@@ -351,8 +389,8 @@ def tebak_format_angka(contoh: Iterable[str]) -> tuple[str, str]:
 # 5. BERSIHKAN: terapkan profil -> tabel standar
 # ======================================================================
 def ubah_angka(seri: pd.Series, ribuan: str, desimal: str) -> pd.Series:
-    """Teks nominal (mis. 'Rp 43.500,00') jadi angka. Yang gagal dibaca menjadi NaN."""
-    s = seri.str.replace(r"(?i)rp\.?", "", regex=True).str.replace(r"\s+", "", regex=True)
+    """Teks nominal (mis. 'Rp 43.500,00' atau 'IDR 43,500') jadi angka. Yang gagal dibaca menjadi NaN."""
+    s = seri.str.replace(_RE_MATA_UANG, "", regex=True).str.replace(r"\s+", "", regex=True)
     if ribuan:
         s = s.str.replace(ribuan, "", regex=False)
     if desimal and desimal != ".":
@@ -383,7 +421,7 @@ def terapkan_profil(tabel: pd.DataFrame, profil: dict) -> pd.DataFrame:
         return tabel[nama].str.strip()
 
     data = pd.DataFrame(index=tabel.index)
-    data["waktu"] = pd.to_datetime(ambil("waktu"), format=profil["format_waktu"], errors="coerce")
+    data["waktu"] = baca_waktu(ambil("waktu"), profil["format_waktu"])
     data["nominal"] = ubah_angka(ambil("nominal"), profil.get("ribuan", ""), profil.get("desimal", "."))
     data["status"] = ambil("status").fillna("")
     sukses = {v.strip().casefold() for v in profil.get("nilai_sukses", [])}
@@ -467,6 +505,65 @@ def ringkas_dashboard(data: pd.DataFrame) -> dict | None:
 def format_rupiah(angka: float) -> str:
     """12345.6 -> 'Rp12.346'"""
     return "Rp" + f"{angka:,.0f}".replace(",", ".")
+
+
+def alasan_tidak_dihitung(data: pd.DataFrame) -> pd.Series:
+    """Untuk tiap baris: '' bila masuk omzet, selain itu alasan (dipisah koma)."""
+    syarat = [
+        (data["waktu"].isna(), "tanggal gagal dibaca"),
+        (data["nominal"].isna(), "angka gagal dibaca"),
+        (~data["sukses"], "status tidak dihitung"),
+        (data["id_ganda"], "ID ganda"),
+    ]
+    alasan = pd.Series("", index=data.index, dtype=object)
+    for kena, teks in syarat:
+        alasan[kena] = alasan[kena].map(lambda a, t=teks: f"{a}, {t}" if a else t)
+    return alasan
+
+
+def buat_excel_hasil(data: pd.DataFrame) -> bytes:
+    """File Excel hasil pembukuan: Ringkasan, Omzet per hari, Transaksi, Status.
+
+    Sheet Transaksi memuat semua baris, termasuk yang tidak dihitung beserta
+    alasannya, supaya tidak ada baris yang hilang diam-diam.
+    """
+    ringkas = ringkas_dashboard(data)
+    transaksi = pd.DataFrame({
+        "baris di file": data.index,
+        "waktu": data["waktu"].values,
+        "nominal": data["nominal"].values,
+        "status": data["status"].values,
+        "id": data["id"].values,
+    })
+    alasan = alasan_tidak_dihitung(data).values
+    transaksi["dihitung?"] = ["ya" if a == "" else "tidak" for a in alasan]
+    transaksi["alasan tidak dihitung"] = alasan
+
+    if ringkas is None:
+        ringkasan = pd.DataFrame({"keterangan": ["Belum ada transaksi sukses yang terbaca."]})
+        harian = pd.DataFrame(columns=["tanggal", "omzet"])
+    else:
+        ringkasan = pd.DataFrame({
+            "keterangan": ["Total omzet (Rp)", "Jumlah transaksi sukses", "Rata-rata per transaksi (Rp)",
+                           "Tanggal pertama", "Tanggal terakhir"],
+            "nilai": [ringkas["total_omzet"], ringkas["jumlah_transaksi"], round(ringkas["rata_rata"], 2),
+                      ringkas["omzet_per_hari"].index.min().date(),
+                      ringkas["omzet_per_hari"].index.max().date()],
+        })
+        harian = ringkas["omzet_per_hari"].rename("omzet").reset_index()
+        harian["tanggal"] = harian["tanggal"].dt.date
+
+    hasil = io.BytesIO()
+    with pd.ExcelWriter(hasil, engine="openpyxl") as penulis:
+        ringkasan.to_excel(penulis, sheet_name="Ringkasan", index=False)
+        harian.to_excel(penulis, sheet_name="Omzet per hari", index=False)
+        transaksi.to_excel(penulis, sheet_name="Transaksi", index=False)
+        ringkas_status(data).to_excel(penulis, sheet_name="Status", index=False)
+        for lembar in penulis.book.worksheets:          # lebar kolom secukupnya
+            for kolom in lembar.columns:
+                panjang = max(len(str(c.value)) if c.value is not None else 0 for c in kolom)
+                lembar.column_dimensions[kolom[0].column_letter].width = min(max(panjang + 2, 10), 45)
+    return hasil.getvalue()
 
 
 # ======================================================================

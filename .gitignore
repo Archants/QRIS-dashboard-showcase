@@ -15,15 +15,11 @@ env/
 .env.*
 !.env.example
 
-# Jupyter
-.ipynb_checkpoints/
-
 # OS
 .DS_Store
 Thumbs.db
 
-# Data transaksi (jangan masuk GitHub)
-my_report_fix/
+# Data transaksi asli (jangan masuk GitHub)
 data/
 
 # Profil format buatan pengguna (lokal) dan rahasia Streamlit

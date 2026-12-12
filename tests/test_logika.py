@@ -164,6 +164,8 @@ def test_contoh_dengan_judul_bisa_dipetakan():
     ("Rp12,000", ",", ".", 12000.0),
     ("43500.50", "", ".", 43500.5),
     ("43500,5", "", ",", 43500.5),
+    ("IDR 43.500", ".", ",", 43500.0),
+    ("idr43,500.00", ",", ".", 43500.0),
 ])
 def test_ubah_angka(teks, ribuan, desimal, harapan):
     assert lg.ubah_angka(pd.Series([teks]), ribuan, desimal).iloc[0] == harapan
@@ -179,6 +181,7 @@ def test_angka_tidak_terbaca_jadi_nan():
     (["12.000", "25.000"], (".", ",")),           # tepat 3 angka sesudah titik: ribuan
     (["43500.50", "12000.5"], ("", ".")),
     (["12000", "25000"], ("", ".")),               # tanpa petunjuk: bilangan bulat
+    (["IDR 12.000", "IDR 1.250.000"], (".", ",")),
 ])
 def test_tebak_format_angka(contoh, harapan):
     assert lg.tebak_format_angka(contoh) == harapan
@@ -187,6 +190,24 @@ def test_tebak_format_angka(contoh, harapan):
 def test_tebak_format_waktu_gopay_dan_bulan_hari():
     assert lg.PILIHAN_FORMAT_WAKTU[lg.tebak_format_waktu(["05 Dec 2026 - 14:11:56"])] == "%d %b %Y - %H:%M:%S"
     assert lg.PILIHAN_FORMAT_WAKTU[lg.tebak_format_waktu(["12/25/2026 14:11:56"])] == "%m/%d/%Y %H:%M:%S"
+
+
+@pytest.mark.parametrize("teks,kode,harapan", [
+    ("05 Des 2026 - 14:11:56", "%d %b %Y - %H:%M:%S", "2026-12-05 14:11:56"),
+    ("17 Agu 2026 - 08:00:00", "%d %b %Y - %H:%M:%S", "2026-08-17 08:00:00"),
+    ("01 MEI 2026 14:11:56", "%d %b %Y %H:%M:%S", "2026-05-01 14:11:56"),
+    ("05 Okt 2026 09:30:00", "%d %b %Y %H:%M:%S", "2026-10-05 09:30:00"),
+    ("05 Desember 2026 14:11", "%d %B %Y %H:%M", "2026-12-05 14:11:00"),
+    ("17 Agustus 2026", "%d %B %Y", "2026-08-17 00:00:00"),
+    ("05 Dec 2026 - 14:11:56", "%d %b %Y - %H:%M:%S", "2026-12-05 14:11:56"),  # Inggris tetap bisa
+])
+def test_nama_bulan_indonesia_terbaca(teks, kode, harapan):
+    assert lg.baca_waktu(pd.Series([teks], dtype=str), kode).iloc[0] == pd.Timestamp(harapan)
+
+
+def test_tebak_format_waktu_bulan_indonesia():
+    assert lg.PILIHAN_FORMAT_WAKTU[lg.tebak_format_waktu(["05 Des 2026 - 14:11:56"])] == "%d %b %Y - %H:%M:%S"
+    assert lg.PILIHAN_FORMAT_WAKTU[lg.tebak_format_waktu(["17 Agustus 2026"])] == "%d %B %Y"
 
 
 def test_format_tanggal_kosong_ditolak():
@@ -237,6 +258,33 @@ def test_ringkas_status_dan_baris_gagal_baca():
 
 def test_format_rupiah():
     assert lg.format_rupiah(1234567.4) == "Rp1.234.567"
+
+
+# ------------------------------------------------------------------ unduhan Excel
+def test_alasan_tidak_dihitung():
+    t = tabel_kecil(["A", "A", "B", "C"], status=["OK", "OK", "GAGAL", "OK"])
+    t.loc[5, "waktu"] = "bukan tanggal"
+    alasan = lg.alasan_tidak_dihitung(lg.terapkan_profil(t, PROFIL_KECIL))
+    assert list(alasan) == ["", "ID ganda", "status tidak dihitung", "tanggal gagal dibaca"]
+
+
+def test_excel_hasil_memuat_semua_baris_dan_total_yang_sama():
+    hasil = baca_contoh("contoh_gopay.csv")
+    data = lg.terapkan_profil(hasil.tabel, lg.PROFIL_BAWAAN["GoPay Merchant"])
+    lembar = pd.read_excel(io.BytesIO(lg.buat_excel_hasil(data)), sheet_name=None)
+    assert list(lembar) == ["Ringkasan", "Omzet per hari", "Transaksi", "Status"]
+    assert len(lembar["Transaksi"]) == len(data)                     # tidak ada baris yang hilang
+    dihitung = lembar["Transaksi"][lembar["Transaksi"]["dihitung?"] == "ya"]
+    total = lg.ringkas_dashboard(data)["total_omzet"]
+    assert dihitung["nominal"].sum() == total
+    assert lembar["Omzet per hari"]["omzet"].sum() == total
+    assert lembar["Ringkasan"].iloc[0, 1] == total
+
+
+def test_excel_hasil_tanpa_transaksi_sukses():
+    data = lg.terapkan_profil(tabel_kecil(["A"], status=["GAGAL"]), PROFIL_KECIL)
+    lembar = pd.read_excel(io.BytesIO(lg.buat_excel_hasil(data)), sheet_name=None)
+    assert len(lembar["Transaksi"]) == 1 and lembar["Omzet per hari"].empty
 
 
 # ------------------------------------------------------------------------- Excel
