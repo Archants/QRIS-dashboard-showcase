@@ -1,0 +1,6 @@
+[server]
+# Batas ukuran unggahan (MB). Aplikasi publik, jadi dibuat kecil.
+maxUploadSize = 5
+
+[browser]
+gatherUsageStats = false
