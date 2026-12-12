@@ -2,7 +2,7 @@
 
 Aplikasi web (Streamlit) yang mengubah laporan transaksi QRIS berbentuk CSV atau Excel menjadi ringkasan omzet untuk pedagang kecil.
 
-**Coba langsung:** _(tautan Streamlit Community Cloud menyusul)_
+**Coba langsung:** https://qris-dashboard-showcase.streamlit.app/
 
 Ini versi showcase. Semua data contoh di repo ini karangan.
 
