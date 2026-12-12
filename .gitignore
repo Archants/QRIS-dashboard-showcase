@@ -35,3 +35,6 @@ venv_qris/
 
 # Cache alat uji
 .pytest_cache/
+
+# Pengaturan editor
+.vscode/
